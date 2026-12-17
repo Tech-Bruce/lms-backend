@@ -2,22 +2,41 @@ const User = require("../models/userModel");
 const jwt = require("jsonwebtoken");
 const sendToken = require("../utils/sendToken");
 const bcrypt = require('bcryptjs');
-const nodemailer = require("nodemailer");
+const crypto = require('crypto');
+const { sendEmail, isValidEmail } = require("../service/EmailHandler");
 
 // Register
 exports.register = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
+    if (!name || !email || !password) {
+      return res.status(400).json({ msg: "Please provide name, email, and password." });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ msg: "Please provide a valid email address." });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ msg: "Password must be at least 6 characters long." });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+
     // Check if user already exists
-    const existing = await User.findOne({ email });
+    const existing = await User.findOne({ email: normalizedEmail });
     if (existing) return res.status(400).json({ msg: "Email already exists" });
 
-    // ✅ Hash the password manually
+    // Hash the password manually
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create user with hashed password
-    const user = await User.create({ name, email, password: hashedPassword });
+    // Create user with hashed password (default role: student)
+    const user = await User.create({
+      name: name.trim(),
+      email: normalizedEmail,
+      password: hashedPassword,
+    });
 
     // Send JWT token
     sendToken(user, res);
@@ -29,24 +48,24 @@ exports.register = async (req, res) => {
 exports.login = async (req, res) => {
   const { email, password } = req.body;
 
-  const user = await User.findOne({ email });
+  if (!email || !password) {
+    return res.status(400).json({ msg: "Please provide email and password." });
+  }
 
-  console.log(`🔍 Attempting login for user: ${user}`);
+  const normalizedEmail = email.toLowerCase().trim();
+  const user = await User.findOne({ email: normalizedEmail }).select('+password');
+
   if (!user) {
-    console.log(`❌ No user found with email: ${email}`);
     return res.status(401).json({ msg: 'Invalid credentials' });
   }
-  if(!user.isActive) {
-    console.log(`❌ Inactive user attempted login: ${email}`);
+  if (!user.isActive) {
     return res.status(403).json({ msg: 'Account is inactive. Please contact support.' });
   }
   const isMatch = await user.correctPassword(password);
   if (!isMatch) {
-    console.log(`❌ Password mismatch for user: ${email}`);
     return res.status(401).json({ msg: 'Invalid credentials' });
   }
 
-  console.log(`✅ User logged in: ${email}`);
   sendToken(user, res);
 };
 
@@ -54,11 +73,12 @@ exports.login = async (req, res) => {
 exports.forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ msg: "Please provide an email address." });
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ msg: "Please provide a valid email address." });
     }
 
-    const user = await User.findOne({ email });
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       return res.status(404).json({ msg: "No account found with this email address." });
     }
@@ -72,23 +92,7 @@ exports.forgotPassword = async (req, res) => {
     user.resetPasswordExpires = expires;
     await user.save();
 
-    // Prepare Nodemailer transport
-    const pass = (process.env.EMAIL_APP_PASS || '').replace(/"/g, '');
-    const transporter = nodemailer.createTransport({
-      host: process.env.EMAIL_HOST || 'smtp.gmail.com',
-      port: Number(process.env.EMAIL_PORT) || 587,
-      secure: false,
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: pass
-      }
-    });
-
-    const mailOptions = {
-      from: `"Cyber Security Brigade" <${process.env.EMAIL_USER}>`,
-      to: user.email,
-      subject: "Your Password Reset Code - Cyber Security Brigade",
-      html: `
+    const htmlContent = `
         <div style="font-family: Arial, sans-serif; background-color: #030712; color: #f8fafc; padding: 30px; border-radius: 12px; max-width: 500px; margin: 0 auto; border: 1px solid rgba(6,182,212,0.3);">
           <div style="text-align: center; margin-bottom: 20px;">
             <h1 style="color: #22d3ee; margin: 0; font-size: 24px;">Cyber Security Brigade</h1>
@@ -104,19 +108,17 @@ exports.forgotPassword = async (req, res) => {
           <p style="color: #94a3b8; font-size: 12px; text-align: center;">This code will expire in <strong>15 minutes</strong>.</p>
           <p style="color: #64748b; font-size: 11px; margin-top: 25px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 15px;">If you did not initiate this request, please disregard this email. Your account remains secured.</p>
         </div>
-      `
-    };
+    `;
 
     try {
-      await transporter.sendMail(mailOptions);
-      console.log(`✅ Password reset OTP sent to: ${user.email}`);
+      await sendEmail({
+        to: user.email,
+        subject: "Your Password Reset Code - Cyber Security Brigade",
+        html: htmlContent,
+      });
     } catch (mailErr) {
       console.error(`⚠️ Email dispatch error:`, mailErr.message);
-      // In development fallback, return otp so testing is not blocked
-      return res.status(200).json({
-        msg: "Reset code generated. Check your email or use development preview.",
-        devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined
-      });
+      return res.status(500).json({ msg: "Failed to dispatch verification email. Please try again later." });
     }
 
     res.status(200).json({ msg: "Verification code sent to your email address!" });
@@ -138,7 +140,8 @@ exports.resetPassword = async (req, res) => {
       return res.status(400).json({ msg: "Password must be at least 6 characters long." });
     }
 
-    const user = await User.findOne({ email });
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail }).select('+resetPasswordOtp +resetPasswordExpires');
     if (!user) {
       return res.status(404).json({ msg: "User account not found." });
     }
@@ -160,10 +163,62 @@ exports.resetPassword = async (req, res) => {
     user.resetPasswordExpires = undefined;
     await user.save();
 
-    console.log(`✅ Password successfully reset for user: ${email}`);
     res.status(200).json({ msg: "Password reset successfully! You can now log in." });
   } catch (err) {
     console.error("Reset password error:", err);
     res.status(500).json({ msg: "Internal server error while resetting password." });
+  }
+};
+
+// Bootstrap / Setup Admin Account (Requires ADMIN_SETUP_KEY in environment)
+exports.setupAdmin = async (req, res) => {
+  try {
+    const configuredKey = process.env.ADMIN_SETUP_KEY;
+    if (!configuredKey || configuredKey.length < 16) {
+      return res.status(403).json({
+        msg: "Admin setup is disabled. Configure ADMIN_SETUP_KEY (16+ chars) in Backend .env to enable.",
+      });
+    }
+
+    const { name, email, password, setupKey } = req.body;
+    if (!name || !email || !password || !setupKey) {
+      return res.status(400).json({ msg: "Name, email, password, and setup key are required." });
+    }
+
+    const keyBuffer = Buffer.from(configuredKey, "utf-8");
+    const inputBuffer = Buffer.from(String(setupKey), "utf-8");
+    const isKeyValid =
+      keyBuffer.length === inputBuffer.length && crypto.timingSafeEqual(keyBuffer, inputBuffer);
+
+    if (!isKeyValid) {
+      return res.status(403).json({ msg: "Invalid setup key." });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ msg: "Please provide a valid email address." });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ msg: "Password must be at least 6 characters long." });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const existing = await User.findOne({ email: normalizedEmail });
+    if (existing) {
+      return res.status(400).json({ msg: "An account with this email already exists." });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const adminUser = await User.create({
+      name: name.trim(),
+      email: normalizedEmail,
+      password: hashedPassword,
+      role: "admin",
+    });
+
+    sendToken(adminUser, res);
+  } catch (err) {
+    console.error("Admin setup error:", err);
+    res.status(500).json({ msg: "Internal server error while creating admin account." });
   }
 };

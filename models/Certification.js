@@ -45,6 +45,15 @@ const certificationSchema = new mongoose.Schema({
   attemptInfo: {
     type: String,
     default: '',
+  },
+  price: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+  image: {
+    type: String,
+    default: '',
   }
 }, { timestamps: true });
 

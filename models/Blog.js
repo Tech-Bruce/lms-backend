@@ -9,4 +9,6 @@ const blogSchema = new mongoose.Schema({
   createdBy: { type: String, required: true },
 }, { timestamps: true });
 
+blogSchema.index({ type: 1, createdAt: -1 });
+
 module.exports = mongoose.model("Blog", blogSchema);

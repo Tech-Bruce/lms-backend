@@ -48,4 +48,8 @@ const courseSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Performance indexes for public catalog queries, filtering, and sorting
+courseSchema.index({ status: 1, featured: 1, createdAt: -1 });
+courseSchema.index({ category: 1 });
+
 module.exports = mongoose.model('Course', courseSchema);

@@ -11,31 +11,20 @@ const { assignCourse, getInstructorCourses, getInstructorStudentsByCourseId } = 
 
 const router = express.Router();
 const dynamicUpload = require('../config/dynamicUpload');
-const upload = dynamicUpload('instructors');// CRUD Routes
+const upload = dynamicUpload('instructors');
+const { protect, restrictTo } = require('../middleware/protect');
 
-router.post("/create-profile", upload.single("profileImage"), createProfile);
-
-// ✅ Update instructor profile
-router.post("/update-profile", upload.single("profileImage"), updateProfile);
-
-router.post("/enrollments-by-course-ids", getInstructorStudentsByCourseId);
-
-// ✅ Get all instructor profiles
+// Public Instructor Profile views
 router.get("/all-profiles", getAllInstructorProfiles);
-
-// ✅ Get single instructor profile by userId
 router.get("/profile/:userId", getProfile);
 
-/**
- * ==============================
- * Course Assignment Routes
- * ==============================
- */
+// Authenticated Instructor/Admin operations
+router.post("/create-profile", protect, restrictTo('instructor', 'admin'), upload.single("profileImage"), createProfile);
+router.post("/update-profile", protect, restrictTo('instructor', 'admin'), upload.single("profileImage"), updateProfile);
+router.post("/enrollments-by-course-ids", protect, restrictTo('instructor', 'admin'), getInstructorStudentsByCourseId);
+router.get("/get-courses/:id", protect, getInstructorCourses);
 
-// ✅ Assign course to instructor
-router.post("/assign-course", assignCourse);
-
-// ✅ Get all courses assigned to instructor
-router.get("/get-courses/:id", getInstructorCourses);
+// Admin Only course assignment
+router.post("/assign-course", protect, restrictTo('admin'), assignCourse);
 
 module.exports = router;

@@ -2,24 +2,18 @@ const express = require('express');
 const LessonsController = require('../controllers/LessonsController');
 const router = express.Router();
 const dynamicUpload = require('../config/dynamicUpload');
-const upload = dynamicUpload('lessons');// CRUD Routes
-// Create a new lesson
-router.post('/', upload.single('pdfFile'), LessonsController.create);
+const upload = dynamicUpload('lessons');
+const { protect, restrictTo } = require('../middleware/protect');
 
-// Get all lessons
+// Public/Read Routes
 router.get('/', LessonsController.getAll);
-
-// Get lessons by moduleId
-router.get('/module/:moduleId', LessonsController.getByModuleId); // updated camelCase
-
-// Get a single lesson by ID
+router.get('/module/:moduleId', LessonsController.getByModuleId);
 router.get('/:id', LessonsController.getById);
 
-// Update a lesson
-router.put('/:id', LessonsController.update);
-
-// Delete a lesson
-router.delete('/:id', LessonsController.delete);
+// Instructor / Admin Management Routes
+router.post('/', protect, restrictTo('admin', 'instructor'), upload.single('pdfFile'), LessonsController.create);
+router.put('/:id', protect, restrictTo('admin', 'instructor'), upload.single('pdfFile'), LessonsController.update);
+router.delete('/:id', protect, restrictTo('admin', 'instructor'), LessonsController.delete);
 
 module.exports = router;
 

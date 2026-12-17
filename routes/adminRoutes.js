@@ -1,18 +1,21 @@
 const express = require('express');
 const { createInstructor, updateInstructor } = require('../controllers/instructorController');
 const userModel = require('../models/userModel');
+const { protect, restrictTo } = require('../middleware/protect');
 const router = express.Router();
-// const Instructor = require('../models/Instructor');
+
+// Apply admin protection to all admin routes
+router.use(protect, restrictTo('admin'));
 
 // POST create instructor
 router.post('/create-instructor', async (req, res) => {
-  const { name, email, course } = req.body;
- createInstructor(req, res);
+  createInstructor(req, res);
 });
+
 // GET all students
 router.get('/students', async (req, res) => {
   try {
-    const students = await userModel.find({ role: 'student' }); 
+    const students = await userModel.find({ role: 'student' }).select('-password -resetPasswordOtp -resetPasswordExpires'); 
     res.json({ students });
   } catch (error) {
     console.error("Error fetching students:", error);
@@ -22,9 +25,13 @@ router.get('/students', async (req, res) => {
 
 // GET all instructors
 router.get('/instructors', async (req, res) => {
-  const instructors = await userModel.find({ role: { $in: ['instructor'] } });
-
-  res.json({ instructors });
+  try {
+    const instructors = await userModel.find({ role: { $in: ['instructor'] } }).select('-password -resetPasswordOtp -resetPasswordExpires');
+    res.json({ instructors });
+  } catch (error) {
+    console.error("Error fetching instructors:", error);
+    res.status(500).json({ msg: "Server error while fetching instructors" });
+  }
 });
 
 // PUT update instructor
@@ -36,7 +43,6 @@ router.put('/update-instructor/:id', async (req, res) => {
 router.delete('/delete-instructor/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const userModel = require('../models/userModel');
     const InstructorProfile = require('../models/InstructorProfile');
     const Course = require('../models/courseModel');
     

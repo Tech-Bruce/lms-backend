@@ -2,9 +2,23 @@ const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 
 const userSchema = new mongoose.Schema({
-  name: String,
-  email: { type: String, unique: true },
-  password: String,
+  name: {
+    type: String,
+    required: [true, "Name is required"],
+    trim: true,
+  },
+  email: {
+    type: String,
+    required: [true, "Email is required"],
+    unique: true,
+    lowercase: true,
+    trim: true,
+  },
+  password: {
+    type: String,
+    required: [true, "Password is required"],
+    select: false,
+  },
   role: {
     type: String,
     enum: ["student", "instructor", "admin"],
@@ -27,9 +41,11 @@ const userSchema = new mongoose.Schema({
   },
   resetPasswordOtp: {
     type: String,
+    select: false,
   },
   resetPasswordExpires: {
     type: Date,
+    select: false,
   },
 }, { timestamps: true });
 userSchema.methods.correctPassword = async function (enteredPass) {

@@ -2,53 +2,74 @@ const User = require('../models/userModel');
 const bcrypt = require('bcryptjs');
 
 const UserController = {
-  // CREATE
+  // CREATE (Admin Only)
   createUser: async (req, res) => {
     try {
       const { name, email, password, role, course } = req.body;
 
-      const existing = await User.findOne({ email });
+      if (!name || !email || !password) {
+        return res.status(400).json({ msg: 'Name, email, and password are required' });
+      }
+
+      if (password.length < 6) {
+        return res.status(400).json({ msg: 'Password must be at least 6 characters long' });
+      }
+
+      const normalizedEmail = email.toLowerCase().trim();
+      const existing = await User.findOne({ email: normalizedEmail });
       if (existing) return res.status(400).json({ msg: 'Email already exists' });
 
-      const hashedPassword = await bcrypt.hash(password, 10); // hash with salt rounds = 12
+      const hashedPassword = await bcrypt.hash(password, 10);
 
       const newUser = await User.create({
-        name,
-        email,
+        name: name.trim(),
+        email: normalizedEmail,
         password: hashedPassword,
-        role,
-        course
+        role: role || 'student',
+        course,
       });
 
-      res.status(201).json(newUser);
+      const userResponse = newUser.toObject();
+      delete userResponse.password;
+      delete userResponse.resetPasswordOtp;
+      delete userResponse.resetPasswordExpires;
+
+      res.status(201).json(userResponse);
     } catch (err) {
       res.status(500).json({ msg: err.message });
     }
   },
-// READ (All Students)
-getAllStudents: async (req, res) => {
-  try {
-    const students = await User.find({ role: "student" }).select("-password"); // only students
-    res.status(200).json(students);
-  } catch (err) {
-    res.status(500).json({ msg: err.message });
-  }
-},
 
-  // READ (All Users)
+  // READ (All Students - Admin/Instructor)
+  getAllStudents: async (req, res) => {
+    try {
+      const students = await User.find({ role: "student" }).select("-password -resetPasswordOtp -resetPasswordExpires");
+      res.status(200).json(students);
+    } catch (err) {
+      res.status(500).json({ msg: err.message });
+    }
+  },
+
+  // READ (All Users - Admin Only, supports optional pagination)
   getAllUsers: async (req, res) => {
     try {
-      const users = await User.find().select('-password'); // exclude password from response
+      const page = parseInt(req.query?.page) || 1;
+      const limit = parseInt(req.query?.limit) || 0;
+      let query = User.find().select('-password -resetPasswordOtp -resetPasswordExpires').sort({ createdAt: -1 });
+      if (limit > 0 && typeof query.skip === 'function') {
+        query = query.skip((page - 1) * limit).limit(limit);
+      }
+      const users = await query;
       res.status(200).json(users);
     } catch (err) {
       res.status(500).json({ msg: err.message });
     }
   },
 
-  // READ (Single User by ID)
+  // READ (Single User by ID - Authenticated Owner or Admin/Instructor)
   getUserById: async (req, res) => {
     try {
-      const user = await User.findById(req.params.id).select('-password');
+      const user = await User.findById(req.params.id).select('-password -resetPasswordOtp -resetPasswordExpires');
       if (!user) return res.status(404).json({ msg: 'User not found' });
 
       // Daily streak logic
@@ -86,23 +107,45 @@ getAllStudents: async (req, res) => {
     }
   },
 
-  // UPDATE
+  // UPDATE (Authenticated with IDOR and Role-Escalation Protection)
   updateUser: async (req, res) => {
     try {
-      const { password, ...rest } = req.body;
-      let updatedData = { ...rest };
+      if (!req.user) {
+        return res.status(401).json({ msg: 'Authentication required' });
+      }
 
-      // Hash password if provided
-      if (password) {
-        const hashed = await bcrypt.hash(password, 10);
-        updatedData.password = hashed;
+      const isOwner = req.user._id.toString() === req.params.id;
+      const isAdmin = req.user.role === 'admin';
+
+      if (!isOwner && !isAdmin) {
+        return res.status(403).json({ msg: 'You do not have permission to update this user' });
+      }
+
+      // Strictly whitelist allowed fields based on role
+      const allowedUpdates = {};
+      if (req.body.name !== undefined) allowedUpdates.name = req.body.name.trim();
+
+      // Only administrators can modify roles, status, strikes, or streaks
+      if (isAdmin) {
+        if (req.body.role !== undefined) allowedUpdates.role = req.body.role;
+        if (req.body.isActive !== undefined) allowedUpdates.isActive = req.body.isActive;
+        if (req.body.strike !== undefined) allowedUpdates.strike = req.body.strike;
+        if (req.body.streak !== undefined) allowedUpdates.streak = req.body.streak;
+      }
+
+      // Password change with validation
+      if (req.body.password) {
+        if (req.body.password.length < 6) {
+          return res.status(400).json({ msg: 'Password must be at least 6 characters long' });
+        }
+        allowedUpdates.password = await bcrypt.hash(req.body.password, 10);
       }
 
       const updatedUser = await User.findByIdAndUpdate(
         req.params.id,
-        updatedData,
-        { new: true }
-      );
+        allowedUpdates,
+        { new: true, runValidators: true }
+      ).select('-password -resetPasswordOtp -resetPasswordExpires');
 
       if (!updatedUser) return res.status(404).json({ msg: 'User not found' });
 
@@ -112,9 +155,13 @@ getAllStudents: async (req, res) => {
     }
   },
 
-  // DELETE
+  // DELETE (Admin Only)
   deleteUser: async (req, res) => {
     try {
+      if (!req.user || req.user.role !== 'admin') {
+        return res.status(403).json({ msg: 'Admin authorization required' });
+      }
+
       const deletedUser = await User.findByIdAndDelete(req.params.id);
       if (!deletedUser) return res.status(404).json({ msg: 'User not found' });
 

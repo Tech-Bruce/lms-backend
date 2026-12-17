@@ -44,10 +44,16 @@ exports.createCourse = async (req, res) => {
   }
 };
 
-// Get all courses
+// Get all courses (Supports optional pagination while preserving array output)
 exports.getAllCourses = async (req, res) => {
   try {
-    const courses = await Course.find().sort({ createdAt: -1 });
+    const page = parseInt(req.query?.page) || 1;
+    const limit = parseInt(req.query?.limit) || 0;
+    let query = Course.find().sort({ createdAt: -1 });
+    if (limit > 0 && typeof query.skip === 'function') {
+      query = query.skip((page - 1) * limit).limit(limit);
+    }
+    const courses = await query;
     res.status(200).json(courses);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch courses', message: err.message });
@@ -142,7 +148,49 @@ exports.getCourseById = async (req, res) => {
 // };
 exports.getCourseLearningById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.courseId)) {
+      return res.status(400).json({ error: "Invalid Course ID" });
+    }
     const courseId = new mongoose.Types.ObjectId(req.params.courseId);
+
+    // Verify course exists
+    const targetCourse = await Course.findById(courseId);
+    if (!targetCourse) {
+      return res.status(404).json({ error: "Course not found" });
+    }
+
+    // Step 7: Course Access Authorization
+    const isAdmin = req.user && req.user.role === 'admin';
+    let isAssignedInstructor = false;
+
+    if (!isAdmin && req.user && req.user.role === 'instructor') {
+      const isDirectInstructor = targetCourse.instructor && targetCourse.instructor.toString() === req.user._id.toString();
+      if (isDirectInstructor) {
+        isAssignedInstructor = true;
+      } else {
+        const Assign = require('../models/Assign');
+        const hasAssignment = await Assign.findOne({ instructorId: req.user._id, courseId: targetCourse._id });
+        isAssignedInstructor = !!hasAssignment;
+      }
+    }
+
+    let isEnrolledStudent = false;
+    if (!isAdmin && !isAssignedInstructor && req.user) {
+      const Enrollment = require('../models/Enrollments');
+      const enrollment = await Enrollment.findOne({
+        studentId: req.user._id,
+        courseId: targetCourse._id,
+        paymentStatus: 'paid',
+      });
+      isEnrolledStudent = !!enrollment;
+    }
+
+    if (!isAdmin && !isAssignedInstructor && !isEnrolledStudent) {
+      return res.status(403).json({
+        error: "Access denied",
+        message: "You must be enrolled in this course to access its learning content.",
+      });
+    }
 
     const courseData = await Course.aggregate([
       // Match the course by ID
@@ -184,12 +232,26 @@ exports.getCourseLearningById = async (req, res) => {
         },
       },
 
-      // Lookup quizzes for each lesson
+      // Lookup quizzes for each lesson (excluding correctAnswerIndex for students)
       {
         $lookup: {
           from: "quizzes",
-          localField: "modules.lessons._id",
-          foreignField: "lessonId",
+          let: { lessonId: "$modules.lessons._id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$lessonId", "$$lessonId"] } } },
+            {
+              $project: {
+                title: 1,
+                lessonId: 1,
+                passingScore: 1,
+                maxAttempts: 1,
+                timeLimit: 1,
+                "questions._id": 1,
+                "questions.question": 1,
+                "questions.options": 1,
+              },
+            },
+          ],
           as: "modules.lessons.quizzes",
         },
       },

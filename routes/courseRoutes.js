@@ -11,13 +11,20 @@ const {
   getCourseLearningById
 } = require('../controllers/courseController');
 const dynamicUpload = require('../config/dynamicUpload');
-const upload = dynamicUpload('course');// CRUD Routes
+const upload = dynamicUpload('course');
+const { protect, restrictTo } = require('../middleware/protect');
+
+// Public catalog routes
 router.get('/', getAllCourses); // GET /api/v1/courses
 router.get('/nav', getAllCoursesForNav); // GET /api/v1/courses/nav
 router.get('/:courseId', getCourseById); // GET /api/v1/courses/:id
-router.get('/learning/:courseId', getCourseLearningById); // GET /api/v1/courses/instructor/:instructorId
-router.post('/', upload.single('thumbnail'), createCourse); // POST /api/v1/courses
-router.put('/:id', upload.single('thumbnail'), updateCourse); // PUT /api/v1/courses/:id
-router.delete('/:id', deleteCourse); // DELETE /api/v1/courses/:id ✅ this is the delete one
+
+// Protected student learning route
+router.get('/learning/:courseId', protect, getCourseLearningById);
+
+// Admin-only management routes
+router.post('/', protect, restrictTo('admin'), upload.single('thumbnail'), createCourse);
+router.put('/:id', protect, restrictTo('admin'), upload.single('thumbnail'), updateCourse);
+router.delete('/:id', protect, restrictTo('admin'), deleteCourse);
 
 module.exports = router;

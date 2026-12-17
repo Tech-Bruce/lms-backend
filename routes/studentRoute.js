@@ -1,12 +1,23 @@
-
-const StudentController = require('../controllers/StudentContoller');
 const express = require('express');
 const router = express.Router();
+const StudentController = require('../controllers/StudentContoller');
+const { protect, restrictTo } = require('../middleware/protect');
 
-router.get('/enrollments/:userId',StudentController.getEnrollments );
-router.post('/enrollments/:userId',StudentController.enrollInCourse );
+// Student enrollment queries
+router.get('/enrollments', protect, StudentController.getEnrollments);
+router.get('/enrollments/:userId', protect, StudentController.getEnrollments);
 
-router.post('/payment/create-order', StudentController.createPaymentOrder);
-router.post('/payment/verify/:userId', StudentController.verifyPaymentAndEnroll);
+// Direct enrollment (Restricted: Free courses or Admin manual enrollment only)
+router.post('/enrollments/:userId', protect, StudentController.enrollInCourse);
+router.post('/enroll', protect, StudentController.enrollInCourse);
+router.post('/enroll-free', protect, StudentController.enrollInFreeCourse);
+
+// Razorpay Order Creation & Verification (Authenticated Student)
+router.post('/payment/create-order', protect, StudentController.createPaymentOrder);
+router.post('/payment/verify/:userId', protect, StudentController.verifyPaymentAndEnroll);
+router.post('/payment/verify', protect, StudentController.verifyPaymentAndEnroll);
+
+// Razorpay Webhook Listener (Signature validated inside handler via raw body)
+router.post('/payment/webhook', StudentController.handleWebhook);
 
 module.exports = router;

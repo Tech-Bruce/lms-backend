@@ -1,23 +1,30 @@
 const express = require("express");
 const router = express.Router();
 const LessonProgress = require("../models/LessonProgress");
+const { protect } = require("../middleware/protect");
 
 // @route   POST /api/progress/complete
 // @desc    Mark a lesson as complete for a student
-// @access  Private (student)
-router.post("/complete", async (req, res) => {
+// @access  Private (student / admin)
+router.post("/complete", protect, async (req, res) => {
   try {
     const { userId, courseId, lessonId } = req.body;
+    const targetUserId = userId || req.user._id;
 
-    if (!userId || !courseId || !lessonId) {
+    // Prevent IDOR: students can only update their own progress
+    if (req.user.role !== "admin" && targetUserId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Unauthorized to update another user's progress" });
+    }
+
+    if (!targetUserId || !courseId || !lessonId) {
       return res.status(400).json({ success: false, message: "Missing required fields" });
     }
 
-    let progress = await LessonProgress.findOne({ userId, courseId, lessonId });
+    let progress = await LessonProgress.findOne({ userId: targetUserId, courseId, lessonId });
 
     if (!progress) {
       progress = new LessonProgress({
-        userId,
+        userId: targetUserId,
         courseId,
         lessonId,
         completed: true,
@@ -39,10 +46,15 @@ router.post("/complete", async (req, res) => {
 
 // @route   GET /api/progress/:userId/:courseId
 // @desc    Get all completed lessons for a course
-// @access  Private (student)
-router.get("/:userId/:courseId", async (req, res) => {
+// @access  Private (student / instructor / admin)
+router.get("/:userId/:courseId", protect, async (req, res) => {
   try {
     const { userId, courseId } = req.params;
+
+    // Prevent IDOR: students can only view their own progress unless admin or instructor
+    if (req.user.role !== "admin" && req.user.role !== "instructor" && userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Unauthorized to view another user's progress" });
+    }
 
     const progress = await LessonProgress.find({
       userId,
@@ -62,15 +74,20 @@ router.get("/:userId/:courseId", async (req, res) => {
 
 // (Optional) @route   POST /api/progress/unmark
 // @desc    Unmark a lesson as complete
-router.post("/unmark", async (req, res) => {
+router.post("/unmark", protect, async (req, res) => {
   try {
     const { userId, courseId, lessonId } = req.body;
+    const targetUserId = userId || req.user._id;
 
-    if (!userId || !courseId || !lessonId) {
+    if (req.user.role !== "admin" && targetUserId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Unauthorized to update another user's progress" });
+    }
+
+    if (!targetUserId || !courseId || !lessonId) {
       return res.status(400).json({ success: false, message: "Missing required fields" });
     }
 
-    const progress = await LessonProgress.findOne({ userId, courseId, lessonId });
+    const progress = await LessonProgress.findOne({ userId: targetUserId, courseId, lessonId });
 
     if (progress) {
       progress.completed = false;
